@@ -1,0 +1,22 @@
+name: Notifications quotidiennes (côté serveur)
+# Les quatre secrets du dépôt (Settings > Secrets and variables > Actions > New repository secret) :
+#   FIREBASE_URL · FIREBASE_ID · FIREBASE_PASSWORD · FIREBASE_EMAIL
+# Ils ne sont lus QUE ici, jamais dans le navigateur.
+on:
+  workflow_dispatch:
+  # schedule:                # à activer quand l'envoi FCM sera finalisé (voir README, section « Notifications »)
+  #   - cron: '0 17 * * *'
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Rappel quotidien
+        run: node scripts/daily-notifications.mjs
+        env:
+          FIREBASE_URL: ${{ secrets.FIREBASE_URL }}
+          FIREBASE_ID: ${{ secrets.FIREBASE_ID }}
+          FIREBASE_PASSWORD: ${{ secrets.FIREBASE_PASSWORD }}
+          FIREBASE_EMAIL: ${{ secrets.FIREBASE_EMAIL }}
