@@ -1,0 +1,79 @@
+rules_version = '2';
+// Règles Firestore de Quiznigme Fire. Chaque utilisateur n'accède qu'à SES données.
+// À publier : console Firebase > Firestore > Règles (ou `firebase deploy --only firestore:rules`).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function p2(n) { return (n < 10 ? '0' : '') + string(n); }
+    // Jour réel côté serveur (UTC), au format AAAA-MM-JJ : même calcul que l'application.
+    function today() { return string(request.time.year()) + '-' + p2(request.time.month()) + '-' + p2(request.time.day()); }
+
+    // Réservation des noms d'utilisateur : lecture ciblée (vérification en temps réel), jamais de liste.
+    // Un nom ne peut être créé qu'une fois : deux personnes ne peuvent pas le réserver en même temps.
+    match /usernames/{name} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isOwner(request.resource.data.uid)
+                    && name.matches('^[a-z0-9][a-z0-9_.-]{2,99}$')
+                    && request.resource.data.keys().hasOnly(['uid', 'at'])
+                    && request.resource.data.at == request.time;
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    // Profil public : nom de profil, @nom d'utilisateur, image. Aucune donnée privée.
+    match /publicProfiles/{uid} {
+      allow read: if signedIn();
+      allow create, update: if isOwner(uid)
+                    && request.resource.data.keys().hasOnly(['profileName', 'username', 'avatar', 'updatedAt'])
+                    && request.resource.data.profileName is string
+                    && request.resource.data.profileName.size() > 0 && request.resource.data.profileName.size() <= 60
+                    && request.resource.data.username is string && request.resource.data.username.size() <= 101;
+      allow delete: if false;
+    }
+
+    // Données privées de l'utilisateur.
+    match /users/{uid} {
+      allow read, create, update: if isOwner(uid);
+      allow delete: if false;
+
+      match /learnings/{learningId} { allow read, write: if isOwner(uid); }
+      match /tokens/{tokenId}       { allow read, write: if isOwner(uid); }
+
+      // Étoile du jour : le document « days/AAAA-MM-JJ » ne peut être créé qu'une fois, pour le jour réel du serveur.
+      match /days/{day} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && day == today() && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+
+      // Étoiles et flammes : +1 étoile maximum, et seulement avec la création du jour correspondant (même lot d'écriture).
+      match /meta/stats {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && request.resource.data.stars == 0;
+        allow update: if isOwner(uid) && (
+          request.resource.data.stars == resource.data.stars ||
+          (request.resource.data.stars == resource.data.stars + 1
+            && existsAfter(/databases/$(database)/documents/users/$(uid)/days/$(today()))
+            && !exists(/databases/$(database)/documents/users/$(uid)/days/$(today()))));
+      }
+    }
+
+    // Compteurs de répartition des sections internes : +1 au plus par transaction, jamais de décrémentation.
+    match /sectionCounts/{learningId} {
+      function inc(k) {
+        return request.resource.data.get(k, 0) >= resource.data.get(k, 0)
+            && request.resource.data.get(k, 0) - resource.data.get(k, 0) <= 1;
+      }
+      allow get: if signedIn();
+      allow create: if signedIn() && request.resource.data.keys().hasOnly(['A', 'B', 'C', 'D'])
+                    && request.resource.data.get('A', 0) <= 1 && request.resource.data.get('B', 0) <= 1
+                    && request.resource.data.get('C', 0) <= 1 && request.resource.data.get('D', 0) <= 1;
+      allow update: if signedIn() && request.resource.data.keys().hasOnly(['A', 'B', 'C', 'D'])
+                    && inc('A') && inc('B') && inc('C') && inc('D');
+      allow list, delete: if false;
+    }
+  }
+}
